@@ -1,0 +1,110 @@
+import pandas as pd
+
+INPUT_CSV  = "nct_ecosystem_memberships.csv"   
+OUTPUT_CSV = "nct_full_ecosystem_memberships.csv"
+
+# --- Existing NCT member lists 
+NCT_127   = ["Mark", "Taeyong", "Taeil", "Haechan", "Winwin", "Jaehyun", "Johnny", "Yuta", "Doyoung", "Jungwoo"]
+NCT_DREAM = ["Mark", "Haechan", "Jaemin", "Jisung", "Jeno", "Chenle", "Renjun"]
+WAYV      = ["Kun", "Ten", "Winwin", "Lucas", "Xiaojun", "Hendery", "Yangyang"]
+NCT_WISH  = ["Sion", "Ryo", "Sakuya", "Yushi", "Riku", "Jaehee"]
+
+
+SUPERM_NCT_MEMBERS   = ["Mark", "Taeyong", "Ten", "Lucas"]       # get NCT + SuperM
+SUPERM_NON_NCT_ONLY  = ["Taemin", "Baekhyun", "Kai"]             # SuperM only (NO NCT)
+RIIZE_EX_NCT_ONLY    = ["Shotaro", "Sungchan"]                   # RIIZE only (NO NCT)
+
+
+df = pd.read_csv(INPUT_CSV)
+
+keep_cols = ['Stage Name', 'Full Name', 'Group', 'Other Group', 'Former Group', 'Company', 'Gender', 'Date of Birth']
+for col in keep_cols:
+    if col not in df.columns:
+        df[col] = None
+
+base = df[keep_cols].copy()
+base['Stage Name'] = base['Stage Name'].astype(str).str.strip()
+base['Group']      = base['Group'].astype(str).str.strip()
+
+
+def has_membership(df_, name, group):
+    return ((df_['Stage Name'].str.lower() == name.lower()) &
+            (df_['Group'].str.lower() == group.lower())).any()
+
+def duplicate_with_group(df_, name, new_group):
+    rows = df_[df_['Stage Name'].str.lower() == name.lower()]
+    if rows.empty:
+        
+        return pd.DataFrame([{
+            'Stage Name': name,
+            'Full Name': None,
+            'Group': new_group,
+            'Other Group': None,
+            'Former Group': None,
+            'Company': None,
+            'Gender': None,
+            'Date of Birth': None
+        }])
+    dupe = rows.iloc[[0]].copy()
+    dupe.loc[:, 'Group'] = new_group
+    dupe.loc[:, 'Stage Name'] = rows.iloc[0]['Stage Name']  # keep dataset casing
+    return dupe
+
+def ensure_memberships(df_, members, groups, add_nct_base=True):
+    """
+    Ensure each idol in `members` has rows for all `groups`.
+    If add_nct_base=True, also ensure an 'NCT' row exists.
+    """
+    added = []
+    for name in members:
+        if add_nct_base:
+            if not has_membership(df_, name, 'NCT'):
+                added.append(duplicate_with_group(df_, name, 'NCT'))
+        for g in groups:
+            if not has_membership(df_, name, g):
+                added.append(duplicate_with_group(df_, name, g))
+    return added
+
+aug = base.copy()
+
+
+to_add = []
+to_add += ensure_memberships(aug, NCT_127,   ['NCT 127'], add_nct_base=True)
+to_add += ensure_memberships(aug, NCT_DREAM, ['NCT Dream'], add_nct_base=True)
+to_add += ensure_memberships(aug, WAYV,      ['WayV'], add_nct_base=True)
+to_add += ensure_memberships(aug, NCT_WISH,  ['NCT Wish'], add_nct_base=True)
+
+
+to_add += ensure_memberships(aug, SUPERM_NCT_MEMBERS, ['SuperM'], add_nct_base=True)
+
+
+to_add += ensure_memberships(aug, SUPERM_NON_NCT_ONLY, ['SuperM'], add_nct_base=False)
+
+to_add += ensure_memberships(aug, RIIZE_EX_NCT_ONLY, ['RIIZE'], add_nct_base=False)
+
+if to_add:
+    aug = pd.concat([aug] + to_add, ignore_index=True)
+
+aug = aug.drop_duplicates(subset=['Stage Name', 'Group']).reset_index(drop=True)
+
+
+focus_groups = ['NCT', 'NCT 127', 'NCT Dream', 'WayV', 'NCT Wish', 'SuperM', 'RIIZE']
+ecosystem = aug[aug['Group'].isin(focus_groups)].copy()
+
+
+ecosystem.to_csv(OUTPUT_CSV, index=False)
+
+
+print("✅ Saved:", OUTPUT_CSV)
+print("\nCounts by Group:")
+print(ecosystem['Group'].value_counts().to_string())
+
+
+check_names = sorted(set(
+    NCT_127 + NCT_DREAM + WAYV + NCT_WISH +
+    SUPERM_NCT_MEMBERS + SUPERM_NON_NCT_ONLY + RIIZE_EX_NCT_ONLY
+))
+preview = (ecosystem[ecosystem['Stage Name'].str.lower().isin([n.lower() for n in check_names])]
+           .groupby('Stage Name')['Group'].apply(lambda s: sorted(set(s))).reset_index())
+print("\nMemberships preview:")
+print(preview.to_string(index=False))
